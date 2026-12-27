@@ -1,0 +1,119 @@
+{
+  "all_zero_residual": true,
+  "check_count": 28,
+  "checks": [
+    {
+      "name": "toy_kmatrix_decoupled_factorization",
+      "residual": "0"
+    },
+    {
+      "name": "toy_kmatrix_spurious_pole_zero_S11_residue",
+      "residual": "0"
+    },
+    {
+      "name": "toy_kmatrix_spurious_pole_zero_S12_residue",
+      "residual": "0"
+    },
+    {
+      "name": "toy_kmatrix_exact_analytic_derivative",
+      "residual": "0"
+    },
+    {
+      "name": "BB_Kmatrix_to_Smatrix_eigenvalue",
+      "residual": "0"
+    },
+    {
+      "name": "BB_det_phase_sum",
+      "residual": "0"
+    },
+    {
+      "name": "Stapp_det_phase_sum",
+      "residual": "0"
+    },
+    {
+      "name": "BB_Stapp_eq25c_sin_diff",
+      "residual": "0"
+    },
+    {
+      "name": "BB_Stapp_eq25b_cot_ratio_BB",
+      "residual": "0"
+    },
+    {
+      "name": "BB_Stapp_eq25b_cot_ratio_Stapp",
+      "residual": "0"
+    },
+    {
+      "name": "Stapp_unitarity",
+      "residual": "0"
+    },
+    {
+      "name": "helicity_avg_00n_SD_cancellation_EqC1",
+      "residual": "0"
+    },
+    {
+      "name": "helicity_avg_0nn_SD_cancellation_EqC2",
+      "residual": "0"
+    },
+    {
+      "name": "OPE_counterterm_C_Eq50",
+      "residual": "0"
+    },
+    {
+      "name": "OPE_counterterm_Lam_inf_limit",
+      "residual": "0"
+    },
+    {
+      "name": "OPE_central_1S0_equals_3S1",
+      "residual": "0"
+    },
+    {
+      "name": "OPE_central_coeff_minus_one",
+      "residual": "0"
+    },
+    {
+      "name": "OPE_Born_1S0_lhc_projection",
+      "residual": "0"
+    },
+    {
+      "name": "KSW_PDS_r0_exact_mu_invariance_EqA2",
+      "residual": "0"
+    },
+    {
+      "name": "KSW_MSbar_inv_a0_exact_mu_invariance_EqA1",
+      "residual": "0"
+    },
+    {
+      "name": "KSW_PDS_LO_inv_a0_mu_invariance",
+      "residual": "0"
+    },
+    {
+      "name": "KSW_PDS_EqA1_Mpi_mu_cross_term_cancellation",
+      "residual": "0"
+    },
+    {
+      "name": "BChPT_MN_Goldberger_Treiman_EqC1",
+      "residual": "0"
+    },
+    {
+      "name": "ERE_quartic_dkappa_dMpi_IFT",
+      "residual": "0"
+    },
+    {
+      "name": "inelastic_NNpi_threshold_momentum",
+      "residual": "0"
+    },
+    {
+      "name": "false_plateau_3state_stationarity_quadratic",
+      "residual": "0"
+    },
+    {
+      "name": "Lellouch_Luscher_S_wave_ddelta_dq",
+      "residual": "0"
+    },
+    {
+      "name": "BBS_propagator_optical_theorem_Eq47",
+      "residual": "0"
+    }
+  ],
+  "problem": "PC-014836"
+}

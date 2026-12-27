@@ -1,0 +1,146 @@
+{
+  "checked_by_calculation": [
+    {
+      "claim": "Blatt-Biedenharn <-> Stapp S-matrix decomposition and phase identities",
+      "id": "CALC-1",
+      "locator": "Eqs. (21)-(25)",
+      "metric": "sympy_residual_count_nonzero",
+      "passes_threshold": true,
+      "source": "https://arxiv.org/abs/2610.23332",
+      "value": 0,
+      "version": "v2"
+    },
+    {
+      "claim": "BBS optical theorem, OPE counterterm C(Mpi,Lambda), and helicity-averaging S-D cancellation",
+      "id": "CALC-2",
+      "locator": "Eq. (47), Eq. (50), App. C Eqs. (C1)-(C2)",
+      "metric": "sympy_residual_count_nonzero",
+      "passes_threshold": true,
+      "source": "https://arxiv.org/abs/2610.23332",
+      "value": 0,
+      "version": "v2"
+    },
+    {
+      "claim": "KSW PDS/MSbar RG invariance and Goldberger-Treiman BChPT nucleon-mass relation",
+      "id": "CALC-3",
+      "locator": "End Matter Eqs. (A1)-(A2), (C1)",
+      "metric": "sympy_residual_count_nonzero",
+      "passes_threshold": true,
+      "source": "https://arxiv.org/abs/2611.07864",
+      "value": 0,
+      "version": "v2"
+    },
+    {
+      "claim": "All 8 quartic ERE pole momenta kappa match published values within 1 sigma",
+      "id": "CALC-4",
+      "locator": "Table III (also 2610.23332v2 Table V)",
+      "metric": "max_abs_diff_in_pub_sigma",
+      "passes_threshold": true,
+      "source": "https://arxiv.org/abs/2611.07864",
+      "value": 0.1679,
+      "version": "v2"
+    },
+    {
+      "claim": "Published KSW posteriors (including D2=C2=52 for I=0 and D2=C2=76 for I=1) reproduce physical (1/a0, r0)",
+      "id": "CALC-5",
+      "locator": "Table V KSW MSbar posteriors (mu=300 MeV) vs Table III physical point",
+      "metric": "max_rel_diff_from_tableIII_phys",
+      "passes_threshold": true,
+      "source": "https://arxiv.org/abs/2611.07864",
+      "value": 0.0348,
+      "version": "v2"
+    },
+    {
+      "claim": "Implicit-function relation d(kappa)/dMpi ~ (d(a0^-1)/dMpi)/(1 - r0*kappa + 4*P0*kappa^3) matches Table II",
+      "id": "CALC-6",
+      "locator": "Table II EFT derivatives",
+      "metric": "max_abs_diff_in_pub_sigma",
+      "passes_threshold": true,
+      "source": "https://arxiv.org/abs/2611.07864",
+      "value": 0.2819,
+      "version": "v2"
+    },
+    {
+      "claim": "Single-nucleon dispersion speed-of-light parameter xi from anc/energylevels.h5 agrees with published values",
+      "id": "CALC-7",
+      "locator": "App. A dispersion relation (D251, J250)",
+      "metric": "max_abs_diff_in_pub_sigma",
+      "passes_threshold": true,
+      "source": "https://arxiv.org/abs/2610.23332",
+      "value": 0.987,
+      "version": "v2"
+    },
+    {
+      "claim": "Audit of boot0 vs bootstrap mean across all 92 entries in anc/energylevels.h5 (DISCREPANCY FLAGGED)",
+      "id": "CALC-8",
+      "locator": "App. B.3, statement 'corresponds to less than 40% of the error'",
+      "metric": "max_abs_boot0_minus_mean_over_std",
+      "note": "Exceeds the stated 40% bound on at least one ancillary level entry; see data/basc_spectrum_summary.json.",
+      "passes_threshold": false,
+      "source": "https://arxiv.org/abs/2610.23332",
+      "value": 0.6007,
+      "version": "v2"
+    },
+    {
+      "claim": "Quantifies J250 I=0 levels strictly below OPE left-hand cut q_cm^2 / M_pi^2 = -0.25",
+      "id": "CALC-9",
+      "locator": "Eq. (27) E_lhc = 2 sqrt(MN^2 - Mpi^2/4) vs anc/energylevels.h5",
+      "metric": "count_levels_mean_below_lhc",
+      "passes_threshold": true,
+      "source": "https://arxiv.org/abs/2610.23332",
+      "value": 2,
+      "version": "v2"
+    }
+  ],
+  "checked_by_calculation_count": 9,
+  "checked_by_calculation_discrepancies": [
+    "CALC-8"
+  ],
+  "checked_by_calculation_passing": 8,
+  "manual_reading_only": [
+    {
+      "checked_what": "Snowmass 2021 white paper framing the multi-scale role of LQCD NN amplitudes in 0vbb NMEs.",
+      "id": "READ-1",
+      "source": "https://arxiv.org/abs/2203.12169",
+      "title": "Neutrinoless Double-Beta Decay: A Roadmap for Matching Theory to Experiment",
+      "version": "v1"
+    },
+    {
+      "checked_what": "Raposo & Hansen (JHEP 08 (2024) 075) modified quantization condition and K-matrix integral-equation formalism.",
+      "id": "READ-2",
+      "source": "https://arxiv.org/abs/2311.18793",
+      "title": "Finite-volume scattering on the left-hand cut",
+      "version": "v3"
+    },
+    {
+      "checked_what": "Meng, Baru, Epelbaum, Filin & Gasparyan (PRD 109, L071506, 2024) plane-wave finite-volume EFT method.",
+      "id": "READ-3",
+      "source": "https://arxiv.org/abs/2312.01930",
+      "title": "Solving the left-hand cut problem in lattice QCD: T_cc(3875)^+ from finite volume energy levels",
+      "version": "v2"
+    },
+    {
+      "checked_what": "BaSc Collaboration (m_pi ~ 714 MeV, C103) GEVP + hexaquark/HAL QCD diagnosis of off-diagonal false plateaus.",
+      "id": "READ-4",
+      "source": "https://arxiv.org/abs/2505.05547",
+      "title": "Di-nucleons do not form bound states at heavy pion mass",
+      "version": "v2"
+    },
+    {
+      "checked_what": "Amarasinghe et al. variational operator-basis comparison showing off-diagonal hexaquark contamination.",
+      "id": "READ-5",
+      "source": "https://arxiv.org/abs/2108.10835",
+      "title": "A variational study of two-nucleon systems with lattice QCD",
+      "version": "v4"
+    },
+    {
+      "checked_what": "Sec. VI outlook explicitly leaving continuum extrapolation (multiple a) and physical-mass lattice ensembles to future work.",
+      "id": "READ-6",
+      "source": "https://arxiv.org/abs/2610.23332",
+      "title": "Two-nucleon scattering amplitudes at light quark masses from lattice QCD",
+      "version": "v2"
+    }
+  ],
+  "manual_reading_only_count": 6,
+  "problem": "PC-014836"
+}
