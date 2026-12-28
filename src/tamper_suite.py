@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""22 real physics, numerical, C++17, python3 -O, and manifest tamper tests for PC-14836.
+"""26 real physics, numerical, C++17, python3 -O, and manifest tamper tests for PC-14836.
 
 Every test clones the relevant files into an isolated TemporaryDirectory, applies a
 targeted perturbation, executes the real verifier, and asserts nonzero exit.
@@ -106,8 +106,8 @@ def run_tamper_suite(repo_root):
 
         # 13: Arb Luscher Z20 sign corruption on dual term
         s = sandbox("t13")
-        mutate_text(s / "src/arb_certified_analysis.py", "return sum_r - gamma_arb * (arb.pi() ** arb(\"3.5\")) * sum_w",
-                    "return sum_r + gamma_arb * (arb.pi() ** arb(\"3.5\")) * sum_w")
+        mutate_text(s / "src/arb_certified_analysis.py", "out = sum_r - gamma_arb * (arb.pi() ** arb(\"3.5\")) * sum_w",
+                    "out = sum_r + gamma_arb * (arb.pi() ** arb(\"3.5\")) * sum_w")
         rejected.append(expect_fail("T13_arb_Z20_dual_sign", [sys.executable, "-B", "src/arb_certified_analysis.py", "--verify"], s))
 
         # 14: Arb quartic ERE pole sign flip (+ 0.5*r0*k^2 instead of -)
@@ -164,6 +164,38 @@ def run_tamper_suite(repo_root):
         mutate_json(s / "manifest.json", lambda o: o["files"].pop("README.md", None))
         rejected.append(expect_fail("T22_manifest_missing_entry",
                                     [sys.executable, "-B", "src/build_manifest.py", "--verify"], s))
+
+        # 23: Re-introduce extra 1/sqrt(5) division in f20_d (Rev-1 Point 2 regression)
+        s = sandbox("t23")
+        mutate_text(s / "src/arb_certified_analysis.py",
+                    "f20_d = z20_d / ((arb.pi() ** arb(\"1.5\")) * gamma_demo * (qbox_d ** 3))",
+                    "f20_d = z20_d / ((arb.pi() ** arb(\"1.5\")) * arb(5).sqrt() * gamma_demo * (qbox_d ** 3))")
+        rejected.append(expect_fail("T23_arb_SD_extra_sqrt5_regression",
+                                    [sys.executable, "-B", "src/arb_certified_analysis.py", "--verify"], s))
+
+        # 24: Flip sign of S-D shift_A2 (Rev-1 Point 2 sign regression)
+        s = sandbox("t24")
+        mutate_text(s / "src/arb_certified_analysis.py",
+                    "shift_A2 = -arb(2) * cg_A2 * f20_d * eps1_demo",
+                    "shift_A2 = arb(2) * cg_A2 * f20_d * eps1_demo")
+        rejected.append(expect_fail("T24_arb_SD_A2_sign_flip",
+                                    [sys.executable, "-B", "src/arb_certified_analysis.py", "--verify"], s))
+
+        # 25: Drop outward rounding radius in arb_fmt (Rev-1 Point 3 regression)
+        s = sandbox("t25")
+        mutate_text(s / "src/arb_certified_analysis.py",
+                    "assert arb(mid_s, repr(rad_incl)).contains(x)",
+                    "rad_incl = 1e-40; assert arb(mid_s, repr(rad_incl)).contains(x)")
+        rejected.append(expect_fail("T25_arb_fmt_non_outward_rad",
+                                    [sys.executable, "-B", "src/arb_certified_analysis.py", "--verify"], s))
+
+        # 26: SymPy false-plateau counterexample boundary corruption (Rev-1 Point 1 regression)
+        s = sandbox("t26")
+        mutate_text(s / "src/exact_symbolic_proofs.py",
+                    "u_ce - (4 - sp.sqrt(6))",
+                    "u_ce - (4 + sp.sqrt(6))")
+        rejected.append(expect_fail("T26_sympy_false_plateau_counterexample",
+                                    [sys.executable, "-B", "src/exact_symbolic_proofs.py", "--verify"], s))
 
     print(f"TAMPER_TESTS_REJECTED={len(rejected)}/{len(rejected)}")
     return rejected

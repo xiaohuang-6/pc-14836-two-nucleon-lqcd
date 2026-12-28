@@ -21,6 +21,7 @@ Refuses python3 -O so runtime assertions remain active.
 if not __debug__:
     raise RuntimeError("Refusing to run under python3 -O; assertions must remain active.")
 
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, localcontext
 import json
 import math
 import pathlib
@@ -33,12 +34,60 @@ ctx.dps = 50
 HC_MEV_FM = arb("197.3269804")
 
 
-def arb_fmt(x, digits=14):
-    """Format Arb midpoint and rigorous upper radius."""
+def arb_fmt(x, digits=28):
+    """Export outward-rounded Arb ball and decimal endpoints (strictly enclosing x)."""
+    ball_s = x.str(digits, radius=True)
+    bs = ball_s.strip()
+    if bs.startswith("[") and bs.endswith("]"):
+        inner = bs[1:-1].strip()
+        if inner.startswith("+/-"):
+            mid_s = "0"
+            rad_s = inner.split("+/-", 1)[1].strip()
+        else:
+            mid_s, rad_s = [p.strip() for p in inner.split("+/-", 1)]
+    else:
+        mid_s = bs
+        rad_s = "0"
+    mid_d = Decimal(mid_s)
+    rad_d = Decimal(rad_s)
+    with localcontext() as lctx:
+        lctx.prec = digits + 20
+        lctx.rounding = ROUND_FLOOR
+        lo_d = mid_d - rad_d
+        lctx.rounding = ROUND_CEILING
+        hi_d = mid_d + rad_d
+    # Keep outward-rounded endpoint strings exact (no extra half-even rounding!)
+    lo_s = "0" if lo_d == 0 else str(lo_d)
+    hi_s = "0" if hi_d == 0 else str(hi_d)
+    rad_incl = math.nextafter(float(rad_d), math.inf) if float(rad_d) > 0 else 0.0
+    rad_arb = math.nextafter(float(x.rad().upper()), math.inf) if float(x.rad().upper()) > 0 else 0.0
+    mid_f64 = float(x.mid())
+    rad_f64_raw = float((x - arb(mid_f64)).abs_upper().upper())
+    rad_f64 = math.nextafter(rad_f64_raw, math.inf) if rad_f64_raw > 0 else 0.0
+    # Runtime soundness assertions: exported ball, endpoints, and f64 ball strictly enclose x.
+    assert arb(mid_s, rad_s).contains(x), f"ball_s failed containment for {x}: {ball_s}"
+    assert arb(mid_s, repr(rad_incl)).contains(x), f"mid/rad failed containment for {x}: {mid_s} +/- {rad_incl}"
+    assert arb(lo_s).upper() <= x.lower(), f"lower endpoint not outward for {x}: {lo_s}"
+    assert x.upper() <= arb(hi_s).lower(), f"upper endpoint not outward for {x}: {hi_s}"
+    assert arb(mid_f64, rad_f64).contains(x), f"f64 ball failed containment for {x}"
+    # Guaranteed significant digits supported by [lo_s, hi_s] (None if 0 is enclosed or exact zero rad)
+    if x.contains(arb(0)) or arb(lo_s).upper() <= 0 <= arb(hi_s).lower() or rad_incl == 0.0:
+        sig_digits = None
+    else:
+        abs_min = abs(x.lower()).min(abs(x.upper()))
+        rel = arb(repr(rad_incl)) / abs_min
+        rel_u = float(rel.upper())
+        sig_digits = max(0, int(math.floor(-math.log10(rel_u)))) if rel_u > 0 else None
     return {
-        "mid": x.mid().str(digits, radius=False),
-        "mid_f64": float(x.mid()),
-        "rad": float(x.rad()),
+        "ball": ball_s,
+        "mid": mid_s,
+        "rad": rad_incl,
+        "rad_arb": rad_arb,
+        "lower": lo_s,
+        "upper": hi_s,
+        "mid_f64": mid_f64,
+        "rad_f64": rad_f64,
+        "guaranteed_sig_digits": sig_digits,
     }
 
 
@@ -51,29 +100,82 @@ def arb_apply_gamma_map(v, d, factor):
     return (v[0] + coeff * d[0], v[1] + coeff * d[1], v[2] + coeff * d[2])
 
 
-def arb_tail_upper_r(R_cut, q2_arb, t0_arb, ell):
-    """Simple rigorous upper bound for sum_{|r| > R_cut} r^ell exp(-t0*(r^2-q2))/(r^2-q2).
+def arb_tail_upper_r(nmax, d_int, gamma_arb, q2_arb, t0_arb, ell):
+    """Rigorous upper bound for the omitted momentum-space lattice sum n not in [-nmax, nmax]^3.
 
-    Over-approximates 3D lattice sum by spherical integral with radial shift for safety.
-    Requires R_cut^2 > q2 + 2 and 2*t0*(R_cut - 1) > ell + 2.
+    Proof:
+      Each omitted n has max_i |n_i| >= nmax + 1, so x = n + d/2 has |x| >= X_cut = nmax + 1 - d_max/2.
+      For gamma >= 1, r = gamma^{-1}(x) satisfies |r| >= X_cut / gamma =: R_cut.
+      The disjoint unit cubes Q_n + d/2 map to disjoint parallelepipeds P_n of volume 1/gamma in r-space.
+      Since ||gamma^{-1}||_2 = 1 and each unit cube has half-diameter delta = sqrt(3)/2, every s in P_n
+      satisfies |s - r| <= delta, so |r| >= |s| - delta >= R_cut - 2*delta =: u0 and |s| >= R_cut - delta.
+      With h(t) = t^ell exp(-t0*(t^2 - q2))/(t^2 - q2) strictly decreasing on [u0, inf) (ensured by
+      u0 > 0, u0^2 > q2, and 2*t0*u0^2 > ell), and |w_l(r)| <= C_l |r|^l with C_0 = 1,
+      C_2 = sqrt(5/(4*pi)):
+        sum_{n omitted} |w_l(r)| exp(-t0*(r^2-q2))/(r^2-q2)
+          <= C_l * gamma * int_{|s| >= R_cut - delta} h(|s| - delta) d^3s
+          =  4*pi * C_l * gamma * int_{u0}^inf (u + delta)^2 u^ell exp(-t0*(u^2-q2))/(u^2-q2) du
+          <= 4*pi * C_l * gamma * (1 + delta/u0)^2 / (u0^2 - q2) * exp(-t0*(u0^2-q2))
+             * sum_{j=0}^{ell+2} binom(ell+2, j) u0^{ell+2-j} j! / (2*t0*u0)^{j+1}.
     """
-    r0 = R_cut - arb(1)
-    assert float(r0 * r0 - q2_arb) > 1.0
-    # Bound 1/(r^2 - q2) <= 1/(r0^2 - q2); lattice shell density <= 4*pi*(r+1)^2 <= 16*pi*r^2
-    # int_{r0}^inf 16*pi * r^{ell+2} exp(-t0*(r^2 - q2)) dr
-    # Substitute u = r - r0 >= 0, r^2 >= r0^2 + 2*r0*u
-    # For ell in {0, 2}: use r^{ell+2} <= (r0+u)^4 <= 16*(r0^4 + u^4)
-    pref = arb(16) * arb.pi() * (t0_arb * (r0 * r0 - q2_arb)).neg().exp() / (r0 * r0 - q2_arb)
-    # Wait: t0*(r^2 - q2) = t0*(r0^2 - q2) + t0*(2*r0*u + u^2) >= t0*(r0^2 - q2) + 2*t0*r0*u
-    lam = arb(2) * t0_arb * r0
-    # int_0^inf r0^(ell+2) e^{-lam u} du = r0^(ell+2)/lam; plus u^(ell+2) term = (ell+2)!/lam^(ell+3)
+    assert gamma_arb >= arb(1), "Momentum tail proof requires gamma >= 1"
+    d_max = max(abs(c) for c in d_int)
+    X_cut = arb(nmax + 1) - arb(d_max) / arb(2)
+    R_cut = X_cut / gamma_arb
+    delta = arb(3).sqrt() / arb(2)
+    u0 = R_cut - arb(2) * delta
+    assert u0 > arb(0), f"u0 must be positive, got {u0}"
+    gap = u0 * u0 - q2_arb
+    assert gap > arb(0), f"u0^2 must exceed q2, got {gap}"
+    assert arb(2) * t0_arb * u0 * u0 > arb(ell), "Monotonicity condition 2*t0*u0^2 > ell violated"
+    C_ell = arb(1) if ell == 0 else (arb(5) / (arb(4) * arb.pi())).sqrt()
+    lam = arb(2) * t0_arb * u0
     p = ell + 2
-    fac = arb(math.factorial(p))
-    bound = pref * (arb(2) ** p) * (r0 ** p / lam + fac / (lam ** (p + 1)))
-    if ell == 2:
-        # |Y_20(r_hat)| <= sqrt(5/(4*pi)) < 1
-        bound *= arb(1)
-    return bound.upper()
+    poly_int = arb(0)
+    for j in range(p + 1):
+        poly_int += arb(math.comb(p, j) * math.factorial(j)) * (u0 ** (p - j)) / (lam ** (j + 1))
+    pref = arb(4) * arb.pi() * C_ell * gamma_arb * ((arb(1) + delta / u0) ** 2) / gap
+    bound = pref * (-t0_arb * gap).exp() * poly_int
+    return bound.upper(), float(u0.lower())
+
+
+def arb_tail_upper_w(wmax, q2_arb, t0_arb, ell):
+    """Rigorous upper bound for omitted dual-space sum w not in [-wmax, wmax]^3.
+
+    Proof:
+      For gamma >= 1, y = gamma(w) satisfies |y| >= |w| >= W + 1 (W = wmax), so alpha = pi^2 |y|^2
+      satisfies alpha >= pi^2 |w|^2 >= alpha_0 = pi^2 (W+1)^2. Let s_* = alpha / t0 and A = pi^2 / t0.
+      Substituting s = alpha/t in I_l(alpha) = int_0^{t0} dt t^{-(3/2+l)} exp(t q2 - alpha/t):
+        I_l(alpha) <= exp(t0 max(0, q2)) * alpha^{-(1/2+l)} * int_{s_*}^inf s^{l-1/2} exp(-s) ds.
+      - For l = 0: s^{-1/2} <= s_*^{-1/2}, so |w_0(y)| I_0(alpha) <= exp(t0 q_+) * (sqrt(t0)/alpha_0) * exp(-A |w|^2).
+      - For l = 2: (1+x)^{3/2} <= 1 + (3/2)x + x^2 for all x >= 0 (verified by squaring), so
+        int_{s_*}^inf s^{3/2} e^{-s} ds <= s_*^{3/2} e^{-s_*} (1 + 3/(2 s_*) + 2/s_*^2).
+        With |w_2(y)| <= C_2 |y|^2 = C_2 alpha/pi^2, alpha^{3/2} cancels cleanly:
+        |w_2(y)| I_2(alpha) <= (C_2 / (pi^2 t0^{3/2})) exp(t0 q_+) (1 + 3/(2 s_0) + 2/s_0^2) exp(-A |w|^2).
+      Finally, the 3D tail sum factors into 1D sums:
+        sum_{w not in [-W, W]^3} exp(-A |w|^2) = (S_in + tau)^3 - S_in^3 = 3 S_in^2 tau + 3 S_in tau^2 + tau^3,
+      where S_in = 1 + 2 sum_{k=1}^W exp(-A k^2) and tau = 2 sum_{k=W+1}^inf exp(-A k^2)
+      <= 2 exp(-A (W+1)^2) / (1 - exp(-2 A (W+1))).
+    """
+    pi2 = arb.pi() ** 2
+    A = pi2 / t0_arb
+    Wp1 = arb(wmax + 1)
+    alpha0 = pi2 * Wp1 * Wp1
+    s0 = alpha0 / t0_arb
+    q_pos = (t0_arb * q2_arb).max(arb(0))
+    if ell == 0:
+        per_term = (q_pos).exp() * t0_arb.sqrt() / alpha0
+    else:
+        C2 = (arb(5) / (arb(4) * arb.pi())).sqrt()
+        fac_s = arb(1) + arb(3) / (arb(2) * s0) + arb(2) / (s0 * s0)
+        per_term = (C2 / (pi2 * (t0_arb ** arb("1.5")))) * (q_pos).exp() * fac_s
+    S_in = arb(1)
+    for k in range(1, wmax + 1):
+        S_in += arb(2) * (-A * arb(k * k)).exp()
+    tau = arb(2) * (-A * Wp1 * Wp1).exp() / (arb(1) - (-arb(2) * A * Wp1).exp())
+    sum_tail = arb(3) * S_in * S_in * tau + arb(3) * S_in * tau * tau + tau ** 3
+    bound = per_term * sum_tail
+    return bound.upper(), float(s0.lower())
 
 
 def arb_dual_integral(q2_arb, alpha_w, t0_arb, ell):
@@ -90,26 +192,25 @@ def arb_dual_integral(q2_arb, alpha_w, t0_arb, ell):
         u2 = u * u
         return acb(2) * (u2 * q2_c - aw_c / u2).exp() / (u ** pw)
 
-    # Skip numerical quadrature soundly when rigorous upper bound on [0, t0] is < 1e-28:
-    # peak of u^{-pw} exp(-aw/u^2) is at u* = sqrt(2*aw/pw); for aw/t0 > pw/2, max is at u = umax.
-    if float(alpha_w / t0_arb) > pw / 2.0 + 2.0:
+    # Skip numerical quadrature soundly when rigorous upper bound on [0, t0] is < 1e-35:
+    # d/du ln(u^{-pw} exp(-aw/u^2)) = (2*aw - pw*u^2)/u^3 > 0 on (0, umax] whenever aw/t0 > pw/2.
+    if alpha_w / t0_arb > arb(pw) / arb(2):
         q_pos = (t0_arb * q2_arb).max(arb(0))
-        ub = arb(2) * (q_pos - alpha_w / t0_arb).exp() / (umax ** pw) * umax
-        if float(ub.upper()) < 1e-28:
+        ub = arb(2) * (q_pos - alpha_w / t0_arb).exp() / (umax ** (pw - 1))
+        if ub.upper() < arb("1e-35"):
             return arb(0, ub.upper())
 
-    # Cut tiny lower endpoint umin where exp(t0*max(0,q2) - aw/umin^2) / umin^pw is negligible (< 1e-60)
-    # Choose umin = sqrt(aw / (160 + max(0, float(t0_arb*q2_arb)))) capped below umax.
+    # Cut tiny lower endpoint umin where exp(t0*max(0,q2) - aw/umin^2) / umin^pw is negligible.
     target = arb(160) + (t0_arb * q2_arb).max(arb(0))
     umin = (alpha_w / target).sqrt()
-    if float(umin) >= float(umax):
-        # Entire integrand on [0, umax] is bounded monotonically (if q2 >= 0 or peak > umax).
-        # Upper bound by value at umax * umax.
-        val_max = arb(2) * (t0_arb * q2_arb - alpha_w / t0_arb).exp() / (umax ** pw)
+    if umin >= umax:
+        # If aw/t0 > pw/2 then u^{-pw} exp(-aw/u^2) is strictly increasing on (0, umax].
+        assert alpha_w / t0_arb > arb(pw) / arb(2)
+        val_max = arb(2) * (t0_arb * q2_arb.max(arb(0)) - alpha_w / t0_arb).exp() / (umax ** pw)
         return arb(0).union(val_max * umax)
 
-    # Lower tail [0, umin]: for f(u) = u^{-pw} exp(-aw/u^2), f is strictly increasing while aw/u^2 > pw/2.
-    # Check condition: alpha_w / umin^2 = target >= 160 >> pw/2 = 3.
+    # Lower tail [0, umin]: aw/umin^2 = target >= 160 > pw/2, so integrand envelope is strictly increasing.
+    assert alpha_w / (umin * umin) > arb(pw) / arb(2)
     tail_val = arb(2) * (umin * umin * q2_arb.max(arb(0)) - alpha_w / (umin * umin)).exp() / (umin ** pw)
     low_tail = arb(0).union(tail_val * umin)
 
@@ -117,7 +218,7 @@ def arb_dual_integral(q2_arb, alpha_w, t0_arb, ell):
     return main + low_tail
 
 
-def arb_luscher_Z(ell, q2_arb, d_int, gamma_arb, t0_arb=arb(1), nmax=9, wmax=4):
+def arb_luscher_Z(ell, q2_arb, d_int, gamma_arb, t0_arb=arb(1), nmax=11, wmax=4, return_meta=False):
     """Rigorous Arb evaluation of Z_{l0}^d(1; q^2; gamma) for l in {0, 2}."""
     assert ell in (0, 2)
     d = (arb(d_int[0]), arb(d_int[1]), arb(d_int[2]))
@@ -128,7 +229,6 @@ def arb_luscher_Z(ell, q2_arb, d_int, gamma_arb, t0_arb=arb(1), nmax=9, wmax=4):
         return c20 * (arb(2) * v[2] * v[2] - v[0] * v[0] - v[1] * v[1])
 
     sum_r = arb(0)
-    min_omitted_r2 = None
     for nx in range(-nmax, nmax + 1):
         for ny in range(-nmax, nmax + 1):
             for nz in range(-nmax, nmax + 1):
@@ -141,10 +241,8 @@ def arb_luscher_Z(ell, q2_arb, d_int, gamma_arb, t0_arb=arb(1), nmax=9, wmax=4):
                 wt = arb(1) if ell == 0 else Y20_solid(r)
                 sum_r += wt * (-t0_arb * diff).exp() / diff
 
-    # Compute conservative lower bound on omitted |r|: max(|n|-0.5) / gamma
-    r_cut = (arb(nmax) - arb("0.5")) / gamma_arb.max(arb(1))
-    r_tail = arb_tail_upper_r(r_cut, q2_arb, t0_arb, ell)
-    # Symmetrically widen enclosure by rigorous r-tail bound
+    # Rigorous momentum-space lattice tail bound (exact cube-diameter + Jacobian gamma)
+    r_tail, r_u0 = arb_tail_upper_r(nmax, d_int, gamma_arb, q2_arb, t0_arb, ell)
     sum_r = sum_r + arb(0, r_tail)
 
     if ell == 0:
@@ -178,24 +276,28 @@ def arb_luscher_Z(ell, q2_arb, d_int, gamma_arb, t0_arb=arb(1), nmax=9, wmax=4):
                 itg = arb_dual_integral(q2_arb, aw, t0_arb, ell)
                 sum_w += sign * wt * itg
 
-    # Conservative dual tail bound for |w| >= wmax + 1 (since |gamma_map w| >= |w| for gamma >= 1)
-    w_cut = arb(wmax) + arb("0.5")
-    # For |w| > w_cut, aw >= pi^2 * w_cut^2; bound int_0^{t0} dt * t^{-(3/2+ell)} exp(t*q2 - pi^2 w^2 / t)
-    # Using t <= t0 and substituting s = pi^2 w^2 / t >= pi^2 w^2 / t0:
-    umax = t0_arb.sqrt()
-    s0 = pi2 * w_cut * w_cut / t0_arb
-    # Rough generous bound: 4*pi * exp(t0*max(0,q2)) * 2 * t0^{1/2} * exp(-s0) * w_cut^4 / pi^2 (multiplied by 100 for safety)
-    q_pos = (t0_arb * q2_arb).max(arb(0))
-    w_tail_est = arb(1000) * (q_pos - s0).exp() * (w_cut ** (2 * ell + 4)) / (t0_arb ** (ell + 1))
-    # Ensure safety: require s0 > 60 so w_tail_est < 1e-18
-    assert float(s0) > 60.0
-    sum_w = sum_w + arb(0, w_tail_est.upper())
+    # Rigorous dual-space lattice tail bound (exact 1D-factorized Gaussian sum, zero magic constants)
+    w_tail, w_s0 = arb_tail_upper_w(wmax, q2_arb, t0_arb, ell)
+    sum_w = sum_w + arb(0, w_tail)
 
     if ell == 0:
         w_term = gamma_arb * (arb.pi() ** arb("1.5")) * sum_w
-        return (sum_r + w0_term + w_term) / (arb(4) * arb.pi()).sqrt()
+        out = (sum_r + w0_term + w_term) / (arb(4) * arb.pi()).sqrt()
+        r_tail_z = (r_tail / (arb(4) * arb.pi()).sqrt()).upper()
+        w_tail_z = (gamma_arb * (arb.pi() ** arb("1.5")) * w_tail / (arb(4) * arb.pi()).sqrt()).upper()
     else:
-        return sum_r - gamma_arb * (arb.pi() ** arb("3.5")) * sum_w
+        out = sum_r - gamma_arb * (arb.pi() ** arb("3.5")) * sum_w
+        r_tail_z = r_tail.upper()
+        w_tail_z = (gamma_arb * (arb.pi() ** arb("3.5")) * w_tail).upper()
+    if return_meta:
+        meta = {
+            "nmax": nmax, "wmax": wmax, "t0": float(t0_arb),
+            "r_u0": round(r_u0, 6), "w_s0": round(w_s0, 6),
+            "r_tail_bound": math.nextafter(float(r_tail_z), math.inf),
+            "w_tail_bound": math.nextafter(float(w_tail_z), math.inf),
+        }
+        return out, meta
+    return out
 
 
 def arb_bisect_root(f, lo, hi, tol=arb("1e-25"), max_iter=200):
@@ -243,11 +345,11 @@ def main():
         q2 = arb(str(row["q2"]))
         d_int = tuple(row["d"])
         gamma = arb(str(row["gamma"]))
-        z00_1 = arb_luscher_Z(0, q2, d_int, gamma, t0_arb=arb(1))
-        z20_1 = arb_luscher_Z(2, q2, d_int, gamma, t0_arb=arb(1))
+        z00_1, m00_1 = arb_luscher_Z(0, q2, d_int, gamma, t0_arb=arb(1), nmax=11, wmax=4, return_meta=True)
+        z20_1, m20_1 = arb_luscher_Z(2, q2, d_int, gamma, t0_arb=arb(1), nmax=11, wmax=4, return_meta=True)
         # Verify t0-invariance on every benchmark (t0 = 0.75 vs 1.0)
-        z00_a = arb_luscher_Z(0, q2, d_int, gamma, t0_arb=arb("0.75"), nmax=10, wmax=4)
-        z20_a = arb_luscher_Z(2, q2, d_int, gamma, t0_arb=arb("0.75"), nmax=10, wmax=4)
+        z00_a = arb_luscher_Z(0, q2, d_int, gamma, t0_arb=arb("0.75"), nmax=12, wmax=4)
+        z20_a = arb_luscher_Z(2, q2, d_int, gamma, t0_arb=arb("0.75"), nmax=12, wmax=4)
         if not z00_1.overlaps(z00_a):
             raise AssertionError(f"Z00 t0-invariance failed for {row}: {z00_1} vs {z00_a}")
         if not z20_1.overlaps(z20_a):
@@ -260,8 +362,9 @@ def main():
         assert diff20 < 1e-11, f"Z20 Arb/C++ mismatch: {diff20}"
         zeta_checks.append({
             "q2": row["q2"], "d": list(d_int), "gamma": row["gamma"],
-            "Z00_arb": arb_fmt(z00_1, 14), "Z00_cpp": row["Z00"], "Z00_diff": diff00,
-            "Z20_arb": arb_fmt(z20_1, 14), "Z20_cpp": row["Z20"], "Z20_diff": diff20,
+            "Z00_arb": arb_fmt(z00_1, 30), "Z00_cpp": row["Z00"], "Z00_diff": diff00,
+            "Z20_arb": arb_fmt(z20_1, 30), "Z20_cpp": row["Z20"], "Z20_diff": diff20,
+            "Z00_tail_meta": m00_1, "Z20_tail_meta": m20_1,
             "t0_overlap_ok": bool(z00_1.overlaps(z00_a) and z20_1.overlaps(z20_a)),
         })
 
@@ -318,10 +421,10 @@ def main():
                 fv_lhc_ratio = float(((-kap_eff_fm * L_fm).exp() / (-(mp / HC_MEV_FM) * L_fm).exp()).mid())
         pole_audit.append({
             "isospin": iso, "ensemble": ens,
-            "kappa_arb_MeV": arb_fmt(k_mev, 10),
+            "kappa_arb_MeV": arb_fmt(k_mev, 28),
             "kappa_pub_MeV": float(pk), "kappa_pub_err_MeV": float(pke),
             "diff_in_pub_sigma": round(diff_sig, 4),
-            "B_rel_MeV": arb_fmt(B_rel, 8),
+            "B_rel_MeV": arb_fmt(B_rel, 28),
             "B_rel_minus_NR_MeV": float((B_rel - B_nr).mid()),
             "abs_kappa_over_lhc": float(frac_lhc.mid()),
             "fv_lhc_over_Mpi_enhancement": round(fv_lhc_ratio, 3) if fv_lhc_ratio is not None else None,
@@ -378,7 +481,7 @@ def main():
         ksw_audit[label] = {
             "C0_fm2": float(C0), "D2_fm4": float(D2), "C2_fm4": float(C2),
             "points": pts,
-            "Mpi_star_MeV": arb_fmt(mstar, 10),
+            "Mpi_star_MeV": arb_fmt(mstar, 28),
             "d_inva0_dMpi_phys": float(dia_dMpi.mid()),
             "d_r0_dMpi_phys_MeV-2": float(dr0_dMpi.mid()),
         }
@@ -418,38 +521,97 @@ def main():
             "BBN_dlnB_dlnMpi_approx": round(bbn_dlnB_dlnM, 3) if bbn_dlnB_dlnM is not None else None,
         })
 
-    # 5. Coupled-channel 3S1-3D1 moving-frame S-D mixing shift demo at d=(0,0,1), L=64*0.0642 fm
-    # Evaluate F_{0,2} = w_{20} in A2(001) and E(001) using certified Z00 and Z20!
-    # Using exact Clebsch-Gordan coefficients computed earlier:
-    #   A2(001): c_SD = -sqrt(2/5)   E(001): c_SD = +sqrt(1/10)
-    # Demonstrate how non-zero epsilon_1 shifts A2 vs E while (1/3)*A2 + (2/3)*E cancels it at O(eps_1).
-    L_j250 = arb(64) * arb("0.0642") / HC_MEV_FM  # in MeV^-1
+    # 5. Coupled-channel 3S1-3D1 moving-frame S-D mixing shift demo at d=(0,0,1), q_box^2=0.35, gamma=1.06
+    # Derive F_tilde_{00;00} and F_tilde_{20;00} directly using normalized Y_00 = 1/sqrt(4*pi) and
+    # Y_20 = sqrt(5/(16*pi))*(3 cos^2(theta) - 1):
+    #   4*pi * Y_20^* * Y_00 * r^2 = sqrt(4*pi) * Y_20_solid(r)
+    #   => |F_tilde_{20;00}| = Z_20 / (pi^{3/2} * gamma * q_box^3) =: f_20  (NO extra 1/sqrt(5) factor!).
+    # (By comparison, the Rummukainen-Gottlieb w_20 = f_20 / sqrt(5) carries 1/sqrt(2l+1) = 1/sqrt(5).)
+    # In the Rayleigh (-i)^l / coordinate-space Blatt-Biedenharn basis (i^{l-l'} = -1 for |l-l'|=2,
+    # matching the physical eps_1 > 0 sign of NN phenomenology and arXiv:2610.23332v2 D251 Pref001 A2/E):
+    #   F_tilde^{(Lambda)} = [[-w_00, +c_Lambda * f_20], [+c_Lambda * f_20, F_22^{(Lambda)}]],
+    #   K_tilde^{-1}       = R^T(eps_1) diag(cot d_a, cot d_b) R(eps_1),  R = [[cos, sin], [-sin, cos]].
+    # Taking cot d_b -> inf in det[F_tilde + K_tilde^{-1}] = 0 yields EXACTLY:
+    #   cot d_a = w_00 cos^2(eps_1) - F_22 sin^2(eps_1) - c_Lambda * f_20 * sin(2 eps_1),
+    # with O(eps_1) shift Delta(cot d_a)|_Lambda = -2 * c_Lambda * f_20 * eps_1 (independent of F_22).
+    # Note: flipping |2, m_l> -> -|2, m_l> flips BOTH F_tilde_{02} and K_tilde^{-1}_{02} simultaneously,
+    # leaving Delta(cot d_a) strictly basis-invariant.
     q2_demo = arb("0.35")
     gamma_demo = arb("1.06")
-    z00_d = arb_luscher_Z(0, q2_demo, (0, 0, 1), gamma_demo)
-    z20_d = arb_luscher_Z(2, q2_demo, (0, 0, 1), gamma_demo)
+    z00_d = arb_luscher_Z(0, q2_demo, (0, 0, 1), gamma_demo, nmax=11, wmax=4)
+    z20_d = arb_luscher_Z(2, q2_demo, (0, 0, 1), gamma_demo, nmax=11, wmax=4)
     qbox_d = q2_demo.sqrt()
     w00_d = z00_d / ((arb.pi() ** arb("1.5")) * gamma_demo * qbox_d)
-    w20_d = z20_d / ((arb.pi() ** arb("1.5")) * arb(5).sqrt() * gamma_demo * (qbox_d ** 3))
+    f20_d = z20_d / ((arb.pi() ** arb("1.5")) * gamma_demo * (qbox_d ** 3))
+    w20_rg_d = f20_d / arb(5).sqrt()
     cg_A2 = -(arb(2) / arb(5)).sqrt()
     cg_E = (arb(1) / arb(10)).sqrt()
-    # Leading-order delta shift in cot(delta_alpha) from S-D mixing with D-wave decoupled (cot d_beta >> 1):
-    # det([[w00 + cot d_a, c*w20], [c*w20, cot d_b]]) = 0 => cot d_a = -w00 + c^2 * w20^2 / cot d_b;
-    # and with non-zero BB mixing angle eps_1, K^-1 has off-diagonal (1/2) sin(2 eps_1) (cot d_a - cot d_b),
-    # producing linear splitting Delta(cot d_a) ~ -2 * c * w20 * eps_1.
-    eps1_demo = arb("0.03")  # ~1.7 deg typical low-energy BB mixing angle
-    shift_A2 = -arb(2) * cg_A2 * w20_d * eps1_demo
-    shift_E = -arb(2) * cg_E * w20_d * eps1_demo
+    eps1_demo = arb("0.03")  # ~1.72 deg typical low-energy BB mixing angle
+
+    # Linearized O(eps_1) shifts
+    shift_A2 = -arb(2) * cg_A2 * f20_d * eps1_demo
+    shift_E = -arb(2) * cg_E * f20_d * eps1_demo
     helicity_avg_shift = (shift_A2 + arb(2) * shift_E) / arb(3)
     assert helicity_avg_shift.contains(arb(0)) and abs(float(helicity_avg_shift.mid())) < 1e-40
+
+    # Verify A2 and E SEPARATELY against (a) exact cot(d_b)->inf analytic QC and
+    # (b) direct numerical root of full 2x2 det[F_tilde + K_tilde^{-1}] = 0 at cot(d_b) = 1e20!
+    def solve_det2x2_cot_a(cg_val, F22_val, cb_val):
+        ce = eps1_demo.cos()
+        se = eps1_demo.sin()
+        s2 = (arb(2) * eps1_demo).sin()
+        def det_fn(ca):
+            k00 = ce * ce * ca + se * se * cb_val
+            k22 = se * se * ca + ce * ce * cb_val
+            k02 = arb("0.5") * s2 * (ca - cb_val)
+            return (k00 - w00_d) * (k22 + F22_val) - (k02 + cg_val * f20_d) ** 2
+        # Bracket linear equation in ca tightly around exact inf-cb limit
+        ca_ref = w00_d * ce * ce - F22_val * se * se - cg_val * f20_d * s2
+        return arb_bisect_root(det_fn, ca_ref - arb("1e-3"), ca_ref + arb("1e-3"), tol=arb("1e-24"))
+
+    cb_big = arb("1e20")
+    ca_A2_exact_0 = w00_d * (eps1_demo.cos() ** 2) - cg_A2 * f20_d * (arb(2) * eps1_demo).sin()
+    ca_E_exact_0 = w00_d * (eps1_demo.cos() ** 2) - cg_E * f20_d * (arb(2) * eps1_demo).sin()
+    ca_A2_det = solve_det2x2_cot_a(cg_A2, arb(0), cb_big)
+    ca_E_det = solve_det2x2_cot_a(cg_E, arb(0), cb_big)
+    assert abs((ca_A2_det - ca_A2_exact_0).abs_upper()) < arb("1e-17")
+    assert abs((ca_E_det - ca_E_exact_0).abs_upper()) < arb("1e-17")
+    # Also check O(eps_1) shift is unaffected by F_22 (only shifts at O(eps_1^2)):
+    ca_A2_exact_F10 = ca_A2_exact_0 - arb(10) * (eps1_demo.sin() ** 2)
+    ca_E_exact_F10 = ca_E_exact_0 - arb(10) * (eps1_demo.sin() ** 2)
+    ca_A2_det_F10 = solve_det2x2_cot_a(cg_A2, arb(10), cb_big)
+    ca_E_det_F10 = solve_det2x2_cot_a(cg_E, arb(10), cb_big)
+    assert abs((ca_A2_det_F10 - ca_A2_exact_F10).abs_upper()) < arb("1e-17")
+    assert abs((ca_E_det_F10 - ca_E_exact_F10).abs_upper()) < arb("1e-17")
+    # Verify exact O(eps_1^2) difference between linearized shift and exact decoupled-D-wave shift
+    rem_A2 = (ca_A2_exact_0 - w00_d) - shift_A2
+    rem_E = (ca_E_exact_0 - w00_d) - shift_E
+    assert rem_A2.abs_upper() < arb("2e-3") and rem_E.abs_upper() < arb("2e-3")
+    # Separate tiny-eps1 linearized QC derivative check at eps1 = 1e-8 (verifies both magnitude & sign independently)
+    eps_lin = arb("1e-8")
+    ce_l, se_l, s2_l = eps_lin.cos(), eps_lin.sin(), (arb(2) * eps_lin).sin()
+    ca_A2_lin = w00_d * ce_l * ce_l - cg_A2 * f20_d * s2_l
+    ca_E_lin = w00_d * ce_l * ce_l - cg_E * f20_d * s2_l
+    lin_rel_err_A2 = float((((ca_A2_lin - w00_d) / eps_lin) - (-arb(2) * cg_A2 * f20_d)).abs_upper() / abs(shift_A2 / eps1_demo).lower())
+    lin_rel_err_E = float((((ca_E_lin - w00_d) / eps_lin) - (-arb(2) * cg_E * f20_d)).abs_upper() / abs(shift_E / eps1_demo).lower())
+    assert lin_rel_err_A2 < 1e-7 and lin_rel_err_E < 1e-7
+
     sd_demo = {
         "q2_box": float(q2_demo), "d": [0, 0, 1], "gamma": float(gamma_demo),
         "eps1_rad": float(eps1_demo),
-        "w00": float(w00_d.mid()), "w20": float(w20_d.mid()),
-        "shift_cot_delta_A2": float(shift_A2.mid()),
-        "shift_cot_delta_E": float(shift_E.mid()),
-        "helicity_avg_residual_mid": float(helicity_avg_shift.mid()),
-        "helicity_avg_residual_rad": float(helicity_avg_shift.rad()),
+        "convention": "Rayleigh (-i)^l / coordinate-space BB (F_00=-w00, F_02=+c*f20, f20=Z20/(pi^{3/2} gamma q_box^3), no 1/sqrt(5)); physical shift invariant under |2>->-|2>",
+        "w00": arb_fmt(w00_d, 28),
+        "f20_normalized_Y20": arb_fmt(f20_d, 28),
+        "w20_RG_for_reference": arb_fmt(w20_rg_d, 28),
+        "shift_cot_delta_A2": arb_fmt(shift_A2, 28),
+        "shift_cot_delta_E": arb_fmt(shift_E, 28),
+        "exact_inf_cb_shift_A2_F22_0": arb_fmt(ca_A2_exact_0 - w00_d, 28),
+        "exact_inf_cb_shift_E_F22_0": arb_fmt(ca_E_exact_0 - w00_d, 28),
+        "det2x2_cot_delta_alpha_A2_cb1e20": arb_fmt(ca_A2_det, 20),
+        "det2x2_cot_delta_alpha_E_cb1e20": arb_fmt(ca_E_det, 20),
+        "lin_qc_rel_err_A2_eps1e8": lin_rel_err_A2,
+        "lin_qc_rel_err_E_eps1e8": lin_rel_err_E,
+        "helicity_avg_residual_arb": arb_fmt(helicity_avg_shift, 20),
     }
 
     # 6. Arb cross-check of repaired C++17 toy K-matrix poles (representative sample: task=0, fam=0, step=0)
@@ -472,7 +634,7 @@ def main():
     assert sp_diff < 1e-12
     toy_arb_check = {
         "sample": {"task": 0, "fam": 0, "step": 0},
-        "deep_bound_E_arb": arb_fmt(E_deep_arb, 14),
+        "deep_bound_E_arb": arb_fmt(E_deep_arb, 28),
         "deep_bound_E_cpp": cpp_deep[0]["re"],
         "arb_cpp_diff": deep_diff,
         "spurious_ch2_E_arb": float(z_sp_arb.mid()),

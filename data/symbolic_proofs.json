@@ -1,6 +1,6 @@
 {
   "all_zero_residual": true,
-  "check_count": 28,
+  "check_count": 36,
   "checks": [
     {
       "name": "toy_kmatrix_decoupled_factorization",
@@ -104,6 +104,38 @@
     },
     {
       "name": "false_plateau_3state_stationarity_quadratic",
+      "residual": "0"
+    },
+    {
+      "name": "false_plateau_3state_u_minus_root",
+      "residual": "0"
+    },
+    {
+      "name": "false_plateau_3state_u_minus_is_minimum",
+      "residual": "0"
+    },
+    {
+      "name": "false_plateau_3state_counterexample_u_gt_1",
+      "residual": "0"
+    },
+    {
+      "name": "SD_normalized_Y20_gaunt_integral",
+      "residual": "0"
+    },
+    {
+      "name": "BB_SD_det_cb2_vanishes",
+      "residual": "0"
+    },
+    {
+      "name": "BB_SD_exact_decoupled_Dwave_QC",
+      "residual": "0"
+    },
+    {
+      "name": "BB_SD_linearized_shift_A2",
+      "residual": "0"
+    },
+    {
+      "name": "BB_SD_linearized_shift_E",
       "residual": "0"
     },
     {

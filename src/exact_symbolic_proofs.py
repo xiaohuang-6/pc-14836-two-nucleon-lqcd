@@ -232,23 +232,66 @@ def run_proofs():
     p_inel = sp.sqrt((2 * MN + Mpi)**2 / 4 - MN**2)
     checks.append(check_zero(p_inel - sp.sqrt(Mpi * MN + Mpi**2 / 4), "inelastic_NNpi_threshold_momentum"))
 
-    # 13. False-plateau stationary condition for 3-state asymmetric correlator C(t) = A0 e^{-E0 t} (1 - r1 e^{-D1 t} + r2 e^{-D2 t})
-    # Continuous effective mass E_eff(t) = -C'(t)/C(t); stationary point when E_eff'(t) = 0, i.e., C'' C = (C')^2.
+    # 13. False-plateau stationary condition for 3-state asymmetric correlator C(t) = A0 e^{-E0 t} (1 - r1 e^{-D t} + r2 e^{-2 D t})
+    # Continuous effective mass E_eff(t) = -C'(t)/C(t); stationary point when E_eff'(t) = 0.
     t_sym, E0, D1, D2, r1, r2 = sp.symbols("t E0 D1 D2 r1 r2", positive=True)
     f_corr = 1 - r1 * sp.exp(-D1 * t_sym) + r2 * sp.exp(-D2 * t_sym)
     E_eff_c = E0 - sp.diff(f_corr, t_sym) / f_corr
-    # Check specific constructive example (D1=1, D2=2, r1=0.6, r2=0.5):
-    # E_eff'(t) = 0 at u = e^{-t} solving D2^2 r2 u - D1^2 r1 + r1 r2 (D2-D1)^2 u = 0 => Wait:
-    # Let u = e^{-t}, f(u) = 1 - r1 u + r2 u^2. Then -f'/f = u f'(u)/f(u).
-    # Stationarity: d/du [u (-r1 + 2 r2 u) / (1 - r1 u + r2 u^2)] = 0.
+    # Let u = e^{-D t} in (0, 1) for physical Euclidean time t > 0, f(u) = 1 - r1 u + r2 u^2.
+    # Then E_eff(t) = E0 + D * g(u) with g(u) = u (-r1 + 2 r2 u) / (1 - r1 u + r2 u^2).
     u_s = sp.symbols("u", positive=True)
-    g_u = u_s * (-r1 + 2 * r2 * u_s) / (1 - r1 * u_s + r2 * u_s**2)
+    f_u = 1 - r1 * u_s + r2 * u_s**2
+    g_u = u_s * (-r1 + 2 * r2 * u_s) / f_u
     num_stat = sp.factor(sp.numer(sp.together(sp.diff(g_u, u_s))))
-    # Analytic quadratic: r1 r2 u^2 - 4 r2 u + r1 = 0 => discriminant 16 r2^2 - 4 r1^2 r2 = 4 r2 (4 r2 - r1^2) > 0 whenever r2 > r1^2/4!
+    # Analytic quadratic: N(u) = -r1 r2 u^2 + 4 r2 u - r1 = 0 => discriminant 4 r2 (4 r2 - r1^2) > 0 for r2 > r1^2/4.
     expected_stat = -r1 * r2 * u_s**2 + 4 * r2 * u_s - r1
     checks.append(check_zero(sp.expand(num_stat - expected_stat), "false_plateau_3state_stationarity_quadratic"))
 
-    # 14. Lellouch-Luscher / Briceno-Davoudi S-wave phase-shift derivative near unitary limit
+    # Smaller root u_- = r1 / (2 r2 + sqrt(r2*(4 r2 - r1^2))) satisfies:
+    #   (a) N(u_-) = 0 identically;
+    #   (b) 0 < u_- < r1/(2 r2), hence g(u_-) < 0 and E_eff(t_*) < E0 (using f(u) > 0 when r2 > r1^2/4);
+    #   (c) N'(u_-) = +2 sqrt(r2*(4 r2 - r1^2)) > 0, so d^2 E_eff/dt^2|_{t_*} = D^3 u_-^2 N'(u_-)/f(u_-)^2 > 0
+    #       (strict local minimum whenever t_* > 0, i.e., 0 < u_- < 1).
+    # Exact iff condition for r2 > r1^2/4 AND 0 < u_- < 1:
+    #   r2 > r1/(4 - r1) for 0 < r1 <= 2;  r2 > r1^2/4 for r1 > 2.
+    disc_sqrt = sp.sqrt(r2 * (4 * r2 - r1**2))
+    u_minus = r1 / (2 * r2 + disc_sqrt)
+    checks.append(check_zero(expected_stat.subs(u_s, u_minus), "false_plateau_3state_u_minus_root"))
+    dN_at_uminus = sp.diff(expected_stat, u_s).subs(u_s, u_minus)
+    checks.append(check_zero(dN_at_uminus - 2 * disc_sqrt, "false_plateau_3state_u_minus_is_minimum"))
+    # Verify reviewer's counterexample (r1=1/2, r2=1/10): r2 > r1^2/4 holds (1/10 > 1/16) yet r2 < r1/(4-r1) = 1/7,
+    # giving u_- = 4 - sqrt(6) > 1 (no stationary point at physical t > 0).
+    u_ce = sp.simplify(u_minus.subs({r1: sp.Rational(1, 2), r2: sp.Rational(1, 10)}))
+    checks.append(check_zero(u_ce - (4 - sp.sqrt(6)), "false_plateau_3state_counterexample_u_gt_1"))
+    assert u_ce > 1, f"Expected counterexample u_- > 1, got {u_ce}"
+    # Verify valid constructive case (r1=3/5, r2=1/2): r2 > 3/17 => 0 < u_- < 1, g(u_-) < 0, E_eff''(t_*) > 0.
+    u_ok = sp.simplify(u_minus.subs({r1: sp.Rational(3, 5), r2: sp.Rational(1, 2)}))
+    g_ok = sp.simplify(g_u.subs({r1: sp.Rational(3, 5), r2: sp.Rational(1, 2), u_s: u_ok}))
+    assert 0 < u_ok < 1 and g_ok < 0, f"Invalid constructive false-plateau example: u={u_ok}, g={g_ok}"
+
+    # 14. Coupled-channel 3S1-3D1 linearized QC for A2(001) and E(001) with normalized Y_20 and BB rotation (Eqs. (21)-(22))
+    th_a, ph_a = sp.symbols("th_a ph_a", real=True)
+    Y00_n = 1 / sp.sqrt(4 * sp.pi)
+    Y20_n = sp.sqrt(sp.Rational(5, 16) / sp.pi) * (3 * sp.cos(th_a)**2 - 1)
+    gaunt_20_20_00 = sp.integrate(sp.integrate(Y20_n * Y20_n * Y00_n * sp.sin(th_a), (th_a, 0, sp.pi)), (ph_a, 0, 2 * sp.pi))
+    # Proves F_{20;00} = Z_{20} / (pi^{3/2} * gamma * q_box^3) with NO extra 1/sqrt(5) factor.
+    checks.append(check_zero(gaunt_20_20_00 - 1 / sp.sqrt(4 * sp.pi), "SD_normalized_Y20_gaunt_integral"))
+    w00_s, f20_s, F22_s, ca_s, cb_s, c_sd = sp.symbols("w00_s f20_s F22_s ca_s cb_s c_sd", real=True)
+    # In the Rayleigh (-i)^l / coordinate-space BB basis (i^{l-l'} = -1 for |l-l'|=2),
+    # F_tilde = [[-w00, +c_sd * f20], [+c_sd * f20, F22]] and K_tilde^-1 = R^T(eps_1) diag(ca, cb) R(eps_1).
+    Kinv_bb = R.T * sp.diag(ca_s, cb_s) * R
+    Ft_sd = sp.Matrix([[-w00_s, c_sd * f20_s], [c_sd * f20_s, F22_s]])
+    det_sd = sp.expand((Ft_sd + Kinv_bb).det())
+    checks.append(check_zero(sp.simplify(det_sd.coeff(cb_s, 2)), "BB_SD_det_cb2_vanishes"))
+    ca_inf_cb = sp.simplify(sp.solve(sp.simplify(det_sd.coeff(cb_s, 1)), ca_s)[0])
+    ca_inf_cb_expected = w00_s * sp.cos(eps_bb)**2 - F22_s * sp.sin(eps_bb)**2 - c_sd * f20_s * sp.sin(2 * eps_bb)
+    checks.append(check_zero(ca_inf_cb - ca_inf_cb_expected, "BB_SD_exact_decoupled_Dwave_QC"))
+    shift_A2_sym = sp.series(ca_inf_cb.subs(c_sd, cg_d000), eps_bb, 0, 2).coeff(eps_bb, 1) * eps_bb
+    shift_E_sym = sp.series(ca_inf_cb.subs(c_sd, cg_d011), eps_bb, 0, 2).coeff(eps_bb, 1) * eps_bb
+    checks.append(check_zero(shift_A2_sym + 2 * cg_d000 * f20_s * eps_bb, "BB_SD_linearized_shift_A2"))
+    checks.append(check_zero(shift_E_sym + 2 * cg_d011 * f20_s * eps_bb, "BB_SD_linearized_shift_E"))
+
+    # 15. Lellouch-Luscher / Briceno-Davoudi S-wave phase-shift derivative near unitary limit
     a0, q_v = sp.symbols("a0 q_v", real=True)
     delta_s = sp.atan(-a0 * q_v)
     ddelta_dq = sp.diff(delta_s, q_v)

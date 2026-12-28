@@ -2,11 +2,11 @@ PY_O_REFUSED=True
 PYC_COUNT_BEFORE=0
 MANIFEST_OK=18/18
 CPP17_ZERO_WARNING_BUILD=OK
-SYMBOLIC_PROOFS_OK checks=28/28 all_zero_residual=True
+SYMBOLIC_PROOFS_OK checks=36/36 all_zero_residual=True
 ARB_CERT_OK dps=50 zeta=6/6 max_Z00_diff=7.994e-15 max_Z20_diff=1.776e-15 poles=8/8 deep_E=-26.725675 KSW_I0_Mstar=229.931MeV
 ARCHIVE_AND_BASC_OK rows=48000 deep_missed=9600 spurious_ch2_in4=5240 legacy_rep_spurious=445 basc_entries=92 below_lhc=2 max_boot_shift=0.6007 gt40pct=3
 PRIMARY_AUDIT_OK calc=8/9 discrepancies=['CALC-8'] manual_only=6
-TAMPER_TESTS_REJECTED=22/22
+TAMPER_TESTS_REJECTED=26/26
 LEAK_HITS=0
 PYC_COUNT_AFTER=0
 ALL_CHECKS_PASSED
