@@ -4,11 +4,13 @@ ancillary lattice-QCD energy levels (dispersion, LHC proximity, boot0 vs bootstr
 mean, and independent moving-frame Luscher QC2 refit check).
 
 Two modes:
-  --build-summaries : read-only scan of local jobs/PC-14836 and local
+  --build-summaries : read-only scan of repo legacy/ (or PC14836_JOBS_DIR) and local
                       papers/2610.23332v2/src/anc/energylevels.h5 (never redistributed)
                       writing compact summary JSON files into data/.
   --verify          : standalone offline verification inside verify.sh (works in
-                      fresh remote clean-clone with no external files required).
+                      fresh remote clean-clone: recomputes ALL legacy counts directly
+                      from committed legacy/solve.cpp and legacy/results_{0..3}.json,
+                      replays C++17 audit_all, and validates data/*.json summaries).
 
 License: Apache-2.0 (Copyright 2026 Xiao Huang / xiaohuang-6)
 Refuses python3 -O so runtime assertions remain active.
@@ -25,12 +27,13 @@ import sys
 import numpy as np
 
 
-def _get_local_paths():
+def _get_local_paths(repo_root):
     jobs = os.environ.get("PC14836_JOBS_DIR")
     h5 = os.environ.get("PC14836_H5_PATH")
-    if not jobs or not h5:
-        raise RuntimeError("Set PC14836_JOBS_DIR and PC14836_H5_PATH when using --build-summaries")
-    return pathlib.Path(jobs), pathlib.Path(h5)
+    if not h5:
+        raise RuntimeError("Set PC14836_H5_PATH when using --build-summaries")
+    jobs_dir = pathlib.Path(jobs) if jobs else (repo_root / "legacy")
+    return jobs_dir, pathlib.Path(h5)
 
 
 def audit_legacy_archive(jobs_dir):
@@ -382,13 +385,14 @@ def main():
     basc_path = data_dir / "basc_spectrum_summary.json"
 
     if "--build-summaries" in sys.argv:
-        jobs_dir, h5_path = _get_local_paths()
+        jobs_dir, h5_path = _get_local_paths(repo_root)
         arch = audit_legacy_archive(jobs_dir)
         arch_path.write_text(json.dumps(arch, indent=2, sort_keys=True) + "\n")
         basc = audit_basc_h5(h5_path)
         basc_path.write_text(json.dumps(basc, indent=2, sort_keys=True) + "\n")
         print(f"WROTE {arch_path} and {basc_path}")
-        print(f"ARCHIVE total_rows={arch['total_rows']} spurious_in4={arch['spurious_ch2_poles_inside_abs4']} "
+        print(f"ARCHIVE total_rows={arch['total_rows']} roots={arch['legacy_roots_total']} "
+              f"spurious_in4={arch['spurious_ch2_poles_inside_abs4']} "
               f"legacy_rep_spurious={arch['rows_with_legacy_reported_spurious_ch2_root']} "
               f"deep_missed={arch['deep_bound_poles_outside_abs4_missed_by_legacy']} "
               f"sheet_flips={arch['legacy_real_neg_sheet_flip_roots']}")
@@ -396,26 +400,38 @@ def main():
               f"near_lhc={basc['lhc_within_1sigma_count']} max_boot_shift={basc['max_boot0_vs_mean_over_std']} "
               f"gt40pct={basc['boot0_vs_mean_gt_40pct_count']}")
     else:
-        # Standalone offline verification (runs cleanly inside fresh remote clean-clone!)
+        # Standalone offline verification (runs cleanly inside fresh remote clean-clone):
+        # live-recompute EVERY legacy count directly from legacy/solve.cpp & legacy/results_{0..3}.json!
+        legacy_dir = repo_root / "legacy"
+        solve_cpp = legacy_dir / "solve.cpp"
+        assert solve_cpp.exists(), f"Missing committed legacy source: {solve_cpp}"
+        solve_txt = solve_cpp.read_text()
+        assert "#include<bits/stdc++.h>" in solve_txt
+        assert "case 14836:p.c1=-.2-4*a;p.g2=0;p.x=0;p.m=2.;break;" in solve_txt
+        assert "abs(z)<4" in solve_txt
         arch = json.loads(arch_path.read_text())
+        recomputed = audit_legacy_archive(legacy_dir)
+        if recomputed != arch:
+            raise AssertionError(
+                f"Mismatch between live-recomputed legacy archive audit and data/archive_audit_summary.json: "
+                f"{recomputed} vs {arch}"
+            )
         basc = json.loads(basc_path.read_text())
-        cpp_bin = pathlib.Path(__file__).resolve().parent / "toy_kmatrix_repair"
-        cpp_all = json.loads(subprocess.check_output([str(cpp_bin), "audit_all"], text=True))
-        assert cpp_all["total_rows"] == arch["total_rows"] == 48000
-        assert cpp_all["deep_bound_poles_outside_abs4"] == arch["deep_bound_poles_outside_abs4_missed_by_legacy"]
-        assert cpp_all["spurious_ch2_poles_inside_abs4"] == arch["spurious_ch2_poles_inside_abs4"]
-        assert cpp_all["det_res_gt_1e9"] == 0
-        assert arch["zero_conversion_rows"] == 48000
-        assert arch["nonzero_g2_or_x_rows"] == 0
-        assert arch["m_not_equal_2_rows"] == 0
+        assert recomputed["total_rows"] == 48000
+        assert recomputed["zero_conversion_rows"] == 48000
+        assert recomputed["nonzero_g2_or_x_rows"] == 0
+        assert recomputed["m_not_equal_2_rows"] == 0
+        assert recomputed["repaired_cpp_det_res_gt_1e9"] == 0
         assert basc["total_level_entries"] == 92
         assert basc["lhc_below_minus_0p25_count"] >= 2
         assert basc["max_boot0_vs_mean_over_std"] > 0.40
         assert basc["boot0_vs_mean_gt_40pct_count"] >= 1
         print(
-            f"ARCHIVE_AND_BASC_OK rows=48000 deep_missed={arch['deep_bound_poles_outside_abs4_missed_by_legacy']} "
-            f"spurious_ch2_in4={arch['spurious_ch2_poles_inside_abs4']} "
-            f"legacy_rep_spurious={arch['rows_with_legacy_reported_spurious_ch2_root']} "
+            f"ARCHIVE_AND_BASC_OK rows=48000 roots={recomputed['legacy_roots_total']} "
+            f"deep_missed={recomputed['deep_bound_poles_outside_abs4_missed_by_legacy']} "
+            f"spurious_ch2_in4={recomputed['spurious_ch2_poles_inside_abs4']} "
+            f"legacy_rep_spurious={recomputed['rows_with_legacy_reported_spurious_ch2_root']} "
+            f"sheet_flips={recomputed['legacy_real_neg_sheet_flip_roots']} "
             f"basc_entries=92 below_lhc={basc['lhc_below_minus_0p25_count']} "
             f"max_boot_shift={basc['max_boot0_vs_mean_over_std']:.4f} "
             f"gt40pct={basc['boot0_vs_mean_gt_40pct_count']}"

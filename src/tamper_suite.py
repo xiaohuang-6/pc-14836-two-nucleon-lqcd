@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""26 real physics, numerical, C++17, python3 -O, and manifest tamper tests for PC-14836.
+"""27 real physics, numerical, C++17, legacy-archive, python3 -O, and manifest tamper tests for PC-14836.
 
 Every test clones the relevant files into an isolated TemporaryDirectory, applies a
 targeted perturbation, executes the real verifier, and asserts nonzero exit.
@@ -12,6 +12,7 @@ if not __debug__:
 
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -27,7 +28,9 @@ def expect_fail(name, cmd, cwd):
 
 
 def copy_repo(src, dst):
-    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "*.pyo"))
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", "*.pyo", "legacy"))
+    if (src / "legacy").exists():
+        os.symlink((src / "legacy").resolve(), dst / "legacy")
 
 
 def mutate_text(path, old, new):
@@ -196,6 +199,17 @@ def run_tamper_suite(repo_root):
                     "u_ce - (4 + sp.sqrt(6))")
         rejected.append(expect_fail("T26_sympy_false_plateau_counterexample",
                                     [sys.executable, "-B", "src/exact_symbolic_proofs.py", "--verify"], s))
+
+        # 27: Legacy archive raw JSON tampered (Rev-2 Point 1: live recomputation catches perturbation)
+        s = sandbox("t27")
+        (s / "legacy").unlink()
+        (s / "legacy").mkdir()
+        for fn in ["solve.cpp", "results_1.json", "results_2.json", "results_3.json"]:
+            os.symlink((repo_root / "legacy" / fn).resolve(), s / "legacy" / fn)
+        shutil.copy2(repo_root / "legacy" / "results_0.json", s / "legacy" / "results_0.json")
+        mutate_text(s / "legacy" / "results_0.json", "\"conversion\":0,", "\"conversion\":0.1,")
+        rejected.append(expect_fail("T27_legacy_results_0_tamper",
+                                    [sys.executable, "-B", "src/audit_archive_and_basc.py", "--verify"], s))
 
     print(f"TAMPER_TESTS_REJECTED={len(rejected)}/{len(rejected)}")
     return rejected

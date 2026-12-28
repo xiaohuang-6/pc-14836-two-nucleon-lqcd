@@ -47,7 +47,7 @@ python3 -B src/audit_archive_and_basc.py --verify
 # 8. Primary-source audit (computed checked_by_calculation vs manual_reading_only)
 python3 -B src/audit_primary_sources.py --verify
 
-# 9. Tamper tests (26 real math/code/manifest perturbations)
+# 9. Tamper tests (27 real math/code/legacy/manifest perturbations)
 python3 -B src/tamper_suite.py
 
 # 10. Privacy / leak scan (excluding .git and compiled binary)
